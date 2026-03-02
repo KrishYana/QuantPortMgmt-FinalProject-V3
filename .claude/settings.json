@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c \"import sys; print\\(sys.executable\\)\")",
+      "Bash(python3 -c \"import sys; print\\(sys.executable\\)\")",
+      "Bash(py -c \"import sys; print\\(sys.executable\\)\")",
+      "Bash(conda run python -c \"import sys; print\\(sys.executable\\)\")",
+      "Bash(py -m pip show PyPortfolioOpt)",
+      "Bash(c:Usersteja0OneDriveDesktopLMSQuantPortMgmt-FinalProject-V2.venvScriptspython.exe --version)",
+      "Bash(c:Usersteja0OneDriveDesktopLMSQuantPortMgmt-FinalProject-V2.venvScriptspython.exe -m pip list)",
+      "Bash(\"/c/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/.venv/Scripts/python.exe\" --version)",
+      "Bash(\"/c/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/.venv/Scripts/python.exe\" -m pip list)",
+      "Bash(\"/c/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/.venv/Scripts/python.exe\" -m pip install PyPortfolioOpt)",
+      "Bash(\"/c/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/.venv/Scripts/python.exe\" -m pip install -q google-generativeai yfinance requests ipykernel)",
+      "Bash(\"/c/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/.venv/Scripts/python.exe\" -m ipykernel install --user --name QuantPortMgmt --display-name \"Python \\(QuantPortMgmt\\)\")",
+      "Bash(\"/c/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/.venv/Scripts/python.exe\" -m pip show google-genai)",
+      "Bash(\"/c/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/.venv/Scripts/python.exe\" -m pip install -q google-genai)",
+      "Bash(py -c \":*)",
+      "Bash(\"/c/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/.venv/Scripts/python.exe\" -c \"import yfinance as yf; print\\(yf.__version__\\); from yfinance import Sector; s = Sector\\(''technology''\\); print\\(type\\(s.top_companies\\)\\)\")",
+      "Bash(pip install -q google-genai yfinance PyPortfolioOpt pandas numpy requests lxml python-dotenv)",
+      "Bash(python -c \":*)",
+      "Bash(pip --version)",
+      "Bash(PYTHON=\"C:/Users/teja0/AppData/Local/Programs/Python/Python312/python.exe\")",
+      "Bash(\"$PYTHON\" --version)",
+      "Bash(\"$PYTHON\" -c \":*)",
+      "Bash(\"C:/Users/teja0/AppData/Local/Programs/Python/Python312/python.exe\" _test_pipeline.py)"
+    ]
+  }
+}
