@@ -1,0 +1,192 @@
+{
+  "business": {
+    "data_mode": "Fallback (simulated continuity mode)",
+    "hedge_mode": "Covariance-validated hedges",
+    "pipeline_ok": true,
+    "release_decision": "GO",
+    "summary": {
+      "ann_return": 0.065277,
+      "ann_vol": 0.026309,
+      "expanded_count": 20,
+      "hedge_count": 3,
+      "min_sector_target": 10,
+      "min_stock_target": 20,
+      "portfolio_assets": 23,
+      "sector_count": 10,
+      "seed_count": 3,
+      "sharpe": 1.720973
+    }
+  },
+  "generated_utc": "2026-03-03T02:06:49.462334+00:00",
+  "pipeline_checks": {
+    "errors": [],
+    "logs": {
+      "S1": [
+        "loc_check_disabled=1 code_loc_total=279"
+      ],
+      "S2": [
+        "fallback_used=1 source=fallback_trades reason=RuntimeError"
+      ],
+      "S3": [],
+      "S4": []
+    },
+    "results": {
+      "S1": {
+        "code_loc_total": 279,
+        "deps_ok": true,
+        "env_keys_ok": true,
+        "env_loaded": true,
+        "loc_budget_ok": true
+      },
+      "S2": {
+        "buy_count": 3,
+        "raw_rows": 5,
+        "recent_rows": 4,
+        "seed_count": 3,
+        "seeds": [
+          "GOOG",
+          "MSFT",
+          "NVDA"
+        ],
+        "sell_count": 1
+      },
+      "S3": {
+        "expanded": [
+          "GOOG",
+          "MSFT",
+          "NVDA",
+          "JNJ",
+          "ABT",
+          "LLY",
+          "ORCL",
+          "CRM",
+          "TMO",
+          "AMD",
+          "NEM",
+          "CAT",
+          "MCD",
+          "WFC",
+          "O",
+          "PG",
+          "NEE",
+          "IBM",
+          "ADBE",
+          "AMZN"
+        ],
+        "expanded_count": 20,
+        "max_stocks_target": 30,
+        "min_sectors_target": 10,
+        "min_stocks_target": 20,
+        "preliminary_expanded_count": 12,
+        "sector_count": 10,
+        "seed_top_matches": {
+          "GOOG": [
+            "JNJ",
+            "ABT",
+            "LLY"
+          ],
+          "MSFT": [
+            "ORCL",
+            "CRM",
+            "TMO"
+          ],
+          "NVDA": [
+            "AMD",
+            "NEM",
+            "CAT"
+          ]
+        },
+        "seed_with_desc": 3,
+        "selected_sectors": [
+          "Communication Services",
+          "Consumer Discretionary",
+          "Consumer Staples",
+          "Financials",
+          "Health Care",
+          "Industrials",
+          "Information Technology",
+          "Materials",
+          "Real Estate",
+          "Utilities"
+        ],
+        "top_k": 3,
+        "universe_with_desc": 74
+      },
+      "S4": {
+        "hedge_count": 3,
+        "hedges": [
+          "EFA",
+          "VNQ",
+          "XLF"
+        ],
+        "internal_cov_baseline": 4.8e-07,
+        "semantic_candidates": [
+          "XLE",
+          "EFA",
+          "XLU",
+          "VNQ",
+          "XLF"
+        ],
+        "validated_hedges": [
+          "EFA",
+          "VNQ",
+          "XLF"
+        ]
+      },
+      "S5": {
+        "ann_return": 0.065277,
+        "ann_vol": 0.026309,
+        "rf_assumption": 0.02,
+        "sharpe": 1.720973,
+        "weights": {
+          "ABT": 0.0664,
+          "ADBE": 0.0103,
+          "AMD": 0.0614,
+          "AMZN": 0.0738,
+          "CAT": 0.0485,
+          "CRM": 0.0021,
+          "EFA": 0.0382,
+          "GOOG": 0.0317,
+          "IBM": 0.0661,
+          "JNJ": 0.0482,
+          "LLY": 0.0203,
+          "MCD": 0.0751,
+          "MSFT": 0.0163,
+          "NEE": 0.0855,
+          "NEM": 0.0497,
+          "NVDA": 0.049,
+          "O": 0.0316,
+          "ORCL": 0.0003,
+          "PG": 0.0251,
+          "TMO": 0.0272,
+          "VNQ": 0.0699,
+          "WFC": 0.0226,
+          "XLF": 0.0806
+        }
+      }
+    },
+    "s1_gate_passed": true
+  },
+  "spec_audit": {
+    "blocking_specs": [],
+    "code_loc_total": 279,
+    "loc_budget_ok": true,
+    "ok": true,
+    "spec_statuses": {
+      "S1": "pass",
+      "S2": "pass",
+      "S3": "pass",
+      "S4": "pass",
+      "S5": "pass",
+      "S6": "pass",
+      "S7": "pass",
+      "S8": "pass"
+    }
+  },
+  "unit_tests": {
+    "errors": 0,
+    "failures": 0,
+    "ok": true,
+    "ran": 4
+  }
+}

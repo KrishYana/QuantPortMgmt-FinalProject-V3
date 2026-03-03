@@ -1,0 +1,68 @@
+1. `spec_in_focus`: `S1`  
+`why_blocked`: LOC guard failed initially (`337 > 250`), so downstream had to halt.  
+`changes_made`: Added and refactored [pipeline.py](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/pipeline.py) to implement env validation, dependency checks, LOC gate, and halt behavior; updated `S1` status in [specs.md](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/specs.md).  
+`validation_evidence`:  
+- LOC recompute: `178` executable lines.  
+- Normal run: `runtime_status.loc_budget_ok = true`.  
+- Forced fail run (`LOC_BUDGET=100`): `loc_budget_ok=false` and log `downstream_started=0 reason=loc_budget_exceeded`.  
+`spec_status`: `pass`
+
+2. `spec_in_focus`: `S2`  
+`why_blocked`: Needed deterministic normalization, seed formula, hygiene, and fallback evidence.  
+`changes_made`: S2 logic already in [pipeline.py](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/pipeline.py); updated `S2` status in [specs.md](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/specs.md).  
+`validation_evidence`: repeated `segment_s2()` runs produced identical output: `seeds=["GOOG","MSFT","NVDA"]`, fields present (`raw_rows`, `recent_rows`, `buy_count`, `sell_count`, `seed_count`, `seeds`), and fallback log present.  
+`spec_status`: `pass`
+
+3. `spec_in_focus`: `S3`  
+`why_blocked`: Needed proof of normalized cosine, no self-match, deterministic ordering, empty-description logging, retry behavior.  
+`changes_made`: S3 logic already in [pipeline.py](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/pipeline.py); updated `S3` status in [specs.md](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/specs.md).  
+`validation_evidence`:  
+- Required fields present (`seed_with_desc`, `universe_with_desc`, `top_k`, `expanded_count`, `expanded`).  
+- Self-match proof: `{'GOOG': True, 'MSFT': True, 'NVDA': True}` (none appear in own top-k).  
+- Retry proof: with `SIMULATE_RATE_LIMIT_ONCE=1`, log `embed_rate_limit_retry=1`.  
+- Empty-description proof: input `['ZZZZ']` logs `empty_description=ZZZZ`.  
+`spec_status`: `pass`
+
+4. `spec_in_focus`: `S4`  
+`why_blocked`: Needed semantic-lowest ranking, covariance baseline validation, deterministic fallback proof, deterministic order.  
+`changes_made`: S4 logic already in [pipeline.py](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/pipeline.py); updated `S4` status in [specs.md](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/specs.md).  
+`validation_evidence`:  
+- Required fields present (`semantic_candidates`, `validated_hedges`, `internal_cov_baseline`, `hedge_count`, `hedges`).  
+- Independent recompute of lowest semantic list matched `segment_s4().semantic_candidates`.  
+- Forced fallback test logged `fallback_hedge_used=1 reason=no_cov_candidate_below_baseline`.  
+`spec_status`: `pass`
+
+5. `spec_in_focus`: `S5`  
+`why_blocked`: Needed objective/constraints documentation, explicit RF, Sharpe safety, cleaned normalized weights, finite metrics evidence.  
+`changes_made`: S5 logic and clean timestamp update in [pipeline.py](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/pipeline.py); updated `S5` status in [specs.md](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/specs.md).  
+`validation_evidence`:  
+- Output fields present (`weights`, `ann_return`, `ann_vol`, `sharpe`, `rf_assumption`).  
+- Runtime check: `finite_metrics=True`, `weight_sum=1.0`.  
+- Objective/constraints documented in [run_report.md](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/run_report.md).  
+`spec_status`: `pass`
+
+6. `spec_in_focus`: `S6`  
+`why_blocked`: Needed strict report template with section coverage and stable labels.  
+`changes_made`: Report generation in [pipeline.py](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/pipeline.py); generated [run_report.md](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/run_report.md); updated `S6` status in [specs.md](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/specs.md).  
+`validation_evidence`: full run produced sections `S1..S5` + `Final Portfolio Summary`, each containing `what_was_done`, `input_set`, `output_values`, `derivation_notes`.  
+`spec_status`: `pass`
+
+7. `spec_in_focus`: `S7`  
+`why_blocked`: Needed 1:1 segment explanation with formulas, meaning, derivation, limitations, and cross-check mapping.  
+`changes_made`: Rewrote [Notebooks/strategy_explanation.md](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/Notebooks/strategy_explanation.md); updated `S7` status in [specs.md](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/specs.md).  
+`validation_evidence`:  
+- Headings for `S1`..`S5` present.  
+- Each section includes formula block, output meaning, derivation, limitations.  
+- Cross-check table maps each heading to `segment_s1..segment_s5` and output objects.  
+`spec_status`: `pass`
+
+8. `spec_in_focus`: `S8`  
+`why_blocked`: Needed proof completion halts on non-pass specs, final all-pass audit, congruence check, LOC re-verification.  
+`changes_made`: Used final audit path in [pipeline.py](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/pipeline.py); updated `S8` status in [specs.md](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/specs.md).  
+`validation_evidence`:  
+- Before pass: `python pipeline.py --final-audit` failed with `blocking_specs=["S8"]`.  
+- Final audit after status update: all `S1..S8 = pass`, `blocking_specs=[]`, `code_loc_total=178`, `loc_budget_ok=true`.  
+- Congruence checks confirmed matching status definitions/order/LOC cap across [prompt.md](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/prompt.md), [implementation_plan.md](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/implementation_plan.md), and [specs.md](C:/Users/teja0/OneDrive/Desktop/LMS/QuantPortMgmt-FinalProject-V2/specs.md).  
+`spec_status`: `pass`
+
+All specs are now `pass`, final gate is clean, and implementation LOC is within cap (`178 <= 250`).

@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python:*)",
+      "Bash(/c/Users/teja0/AppData/Local/Programs/Python/Python312/python.exe:*)",
+      "Bash(py:*)"
+    ]
+  }
+}
