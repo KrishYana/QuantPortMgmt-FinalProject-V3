@@ -1,4 +1,4 @@
-﻿# Specifications (Spec-Gated)
+# Specifications (Spec-Gated)
 
 ## Status Rules
 - Allowed success values for every spec: `pass` or `not passed`.
@@ -112,3 +112,11 @@
 6. S6
 7. S7
 8. S8
+
+## Improvement Roadmap
+
+| Improvement Area | Next Step | Business Impact |
+|---|---|---|
+| Live factors | Integrate Ken French FF5 + MOM and AQR QMJ daily files aligned to portfolio dates | Produces institution-grade factor attribution |
+| Statistical diagnostics | Add residual checks, VIF/multicollinearity checks, and minimum-observation gate | Improves model stability and governance |
+| Report UX | Add factor loading bar chart and significance highlighting for \|t\| > 2 | Faster business review cycles |

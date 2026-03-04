@@ -249,6 +249,12 @@ def segment_s4(expanded):
 def norm_weights(ws): s=sum(ws) or 1.0; return [w/s for w in ws]
 
 
+def softmax_weights(scores, temperature=0.2):
+    if not scores: return []
+    t = max(1e-6, float(temperature)); m = max(scores); ex = [math.exp((s - m) / t) for s in scores]
+    return norm_weights(ex)
+
+
 def port_series(tickers, returns, ws): n=len(next(iter(returns.values())))if returns else 0; return [sum(ws[j]*returns[t][i] for j,t in enumerate(tickers)) for i in range(n)]
 
 
@@ -258,64 +264,468 @@ def metrics(daily, rf): ann_r=statistics.fmean(daily)*252 if daily else 0.0; ann
 def segment_s5(expanded, hedges):
     rf = float(os.getenv("RF_ASSUMPTION", "0.02")); tickers = ordered_unique(expanded + hedges); rets = {t: synthetic_returns(t) for t in tickers}
     if not tickers: return {"weights": {}, "ann_return": 0.0, "ann_vol": 0.0, "sharpe": 0.0, "rf_assumption": rf}
-    rng, best_w, best = random.Random(42), [1.0 / len(tickers)] * len(tickers), (-1e9, 0.0, -1e9)
-    for _ in range(2000):
-        w = norm_weights([rng.random() for _ in tickers]); m = metrics(port_series(tickers, rets, w), rf)
-        if m[2] > best[2]: best_w, best = w, m
-    cleaned = list(zip(tickers, best_w))
+    temp = float(os.getenv("SOFTMAX_TEMP", "0.2"))
+    mu = {t: statistics.fmean(rets[t]) * 252.0 for t in tickers}
+    vol = {t: (statistics.stdev(rets[t]) * math.sqrt(252.0) if len(rets[t]) > 1 else 1e-8) for t in tickers}
+    scores = [((mu[t] - rf) / max(vol[t], 1e-8)) for t in tickers]
+    sw = softmax_weights(scores, temperature=temp)
+    ranked = sorted(zip(tickers, sw), key=lambda kv: (-kv[1], kv[0]))
+    min_stocks = max(2, int(os.getenv("MIN_STOCKS", "20")))
+    ranked_eq = [kv for kv in ranked if kv[0] in COMPANY_SECTOR]
+    ranked_hedge = [kv for kv in ranked if kv[0] not in COMPANY_SECTOR]
+    keep_eq = ranked_eq[:min(min_stocks, len(ranked_eq))]
+    keep_hedge = ranked_hedge[:min(3, len(ranked_hedge))]
+    cleaned = keep_eq + keep_hedge
+    if len(cleaned) < min_stocks:
+        extras = [kv for kv in ranked if kv[0] not in {t for t, _ in cleaned}]
+        cleaned.extend(extras[:max(0, min_stocks - len(cleaned))])
     ct, cw = [t for t, _ in cleaned], norm_weights([w for _, w in cleaned]); ann_r, ann_v, shp = metrics(port_series(ct, rets, cw), rf)
     return {"weights": {t: round(w, 4) for t, w in zip(ct, cw)}, "ann_return": round(ann_r, 6), "ann_vol": round(ann_v, 6), "sharpe": round(shp, 6), "rf_assumption": rf}
 
 
+def _mat_t(m): return [list(x) for x in zip(*m)]
+
+
+def _mat_mul(a, b): return [[sum(a[i][k] * b[k][j] for k in range(len(b))) for j in range(len(b[0]))] for i in range(len(a))]
+
+
+def _mat_vec(m, v): return [sum(m[i][k] * v[k] for k in range(len(v))) for i in range(len(m))]
+
+
+def _mat_inv(a):
+    n, aug = len(a), [r[:] + [1.0 if i == j else 0.0 for j in range(len(a))] for i, r in enumerate(a)]
+    for c in range(n):
+        p = max(range(c, n), key=lambda r: abs(aug[r][c]))
+        if abs(aug[p][c]) < 1e-12: raise RuntimeError('Singular matrix in regression.')
+        aug[c], aug[p] = aug[p], aug[c]; pivot = aug[c][c]; aug[c] = [x / pivot for x in aug[c]]
+        for r in range(n):
+            if r == c: continue
+            f = aug[r][c]
+            if f: aug[r] = [rv - f * cv for rv, cv in zip(aug[r], aug[c])]
+    return [r[n:] for r in aug]
+
+
+def _bucket_diff_series(rets, seed, q=0.3):
+    tickers, n = sorted(rets), max(1, int(len(rets) * q))
+    ranked = sorted(tickers, key=lambda t: (((sum((i + 1) * ord(c) for i, c in enumerate(f'{seed}:{t}')) % 100000) / 100000.0), t))
+    lo, hi, m = ranked[:n], ranked[-n:], len(next(iter(rets.values()))) if rets else 0
+    return [statistics.fmean(rets[t][i] for t in hi) - statistics.fmean(rets[t][i] for t in lo) for i in range(m)]
+
+
+def _momentum_series(rets, lookback=20):
+    tickers, n = sorted(rets), max(1, len(rets) // 4); m = len(next(iter(rets.values()))) if rets else 0; out = []
+    for i in range(m):
+        if i < lookback: out.append(0.0); continue
+        ranked = sorted(((sum(rets[t][i - lookback:i]), t) for t in tickers), key=lambda kv: kv[0]); lo = [t for _, t in ranked[:n]]; hi = [t for _, t in ranked[-n:]]
+        out.append(statistics.fmean(rets[t][i] for t in hi) - statistics.fmean(rets[t][i] for t in lo))
+    return out
+
+
+def _quality_series(rets, lookback=60):
+    tickers, n = sorted(rets), max(1, len(rets) // 4); m = len(next(iter(rets.values()))) if rets else 0; out = []
+    for i in range(m):
+        if i < lookback: out.append(0.0); continue
+        ranked = sorted(((statistics.pstdev(rets[t][i - lookback:i]) if lookback > 1 else 0.0, t) for t in tickers), key=lambda kv: kv[0]); hi = [t for _, t in ranked[:n]]; lo = [t for _, t in ranked[-n:]]
+        out.append(statistics.fmean(rets[t][i] for t in hi) - statistics.fmean(rets[t][i] for t in lo))
+    return out
+
+
+def _p_from_t(t): return max(0.0, min(1.0, 2.0 * (1.0 - 0.5 * (1.0 + math.erf(abs(t) / math.sqrt(2.0))))))
+
+
+def _sig_label(p): return 'p<0.01' if p < 0.01 else ('p<0.05' if p < 0.05 else ('p<0.10' if p < 0.10 else 'n.s.'))
+
+
+def factor_regression_proxy(weights, rf_assumption, days=252):
+    tickers = sorted(weights)
+    if len(tickers) < 4: return {'rows': [], 'alpha': {'factor': 'Alpha', 'beta': 0.0, 't': 0.0, 'sig': 'n.s.', 'abs_beta': 0.0, 'abs_t': 0.0}, 'r2': 0.0, 'adj_r2': 0.0, 'notes': ['Insufficient holdings for stable factor regression.'], 'diagnostics': {'obs': 0, 'min_obs_gate': False, 'dw': None, 'jb_p': None, 'condition_number': None, 'max_vif': None}, 'vif': [], 'source': 'proxy'}
+    w = norm_weights([weights[t] for t in tickers]); rets = {t: synthetic_returns(t, days) for t in tickers}; rf_d = rf_assumption / 252.0
+    rp = port_series(tickers, rets, w); y = [r - rf_d for r in rp]
+    factors = {
+        'Mkt-RF': [statistics.fmean(rets[t][i] for t in tickers) - rf_d for i in range(days)],
+        'SMB': _bucket_diff_series(rets, 'SMB'),
+        'HML': _bucket_diff_series(rets, 'HML'),
+        'RMW': _bucket_diff_series(rets, 'RMW'),
+        'CMA': _bucket_diff_series(rets, 'CMA'),
+        'MOM': _momentum_series(rets),
+        'QMJ': _quality_series(rets),
+    }
+    names, x = list(factors), [[1.0] + [factors[n][i] for n in factors] for i in range(days)]
+    xt, xtx = _mat_t(x), _mat_mul(_mat_t(x), x)
+    ridge_note = ''
+    try: inv = _mat_inv(xtx)
+    except Exception:
+        lam = 1e-6; xtx = [[xtx[i][j] + (lam if i == j else 0.0) for j in range(len(xtx))] for i in range(len(xtx))]
+        inv = _mat_inv(xtx); ridge_note = f'Applied ridge regularization (lambda={lam}) to stabilize inversion.'
+    beta = _mat_vec(inv, _mat_vec(xt, y)); pred = [sum(beta[j] * x[i][j] for j in range(len(beta))) for i in range(days)]
+    resid, ybar = [y[i] - pred[i] for i in range(days)], statistics.fmean(y); rss = sum(e * e for e in resid); tss = sum((yi - ybar) ** 2 for yi in y)
+    n, k = len(y), len(beta) - 1; r2 = 0.0 if tss <= 0 else max(0.0, 1.0 - rss / tss); adj_r2 = 1.0 - (1.0 - r2) * (n - 1) / max(1, n - k - 1)
+    sigma2 = rss / max(1, n - k - 1); se = [math.sqrt(max(0.0, sigma2 * inv[i][i])) for i in range(len(beta))]
+    t0 = beta[0] / se[0] if se[0] > 1e-12 else 0.0; p0 = _p_from_t(t0)
+    alpha = {'factor': 'Alpha', 'beta': beta[0], 't': t0, 'sig': _sig_label(p0), 'abs_beta': abs(beta[0]), 'abs_t': abs(t0)}
+    rows = []
+    for i, name in enumerate(names, 1):
+        t = beta[i] / se[i] if se[i] > 1e-12 else 0.0; p = _p_from_t(t)
+        rows.append({'factor': name, 'beta': beta[i], 't': t, 'sig': _sig_label(p), 'abs_beta': abs(beta[i]), 'abs_t': abs(t)})
+    style = {'Mkt-RF': 'market beta sensitivity', 'SMB': 'size tilt (small vs large)', 'HML': 'value tilt', 'RMW': 'profitability tilt', 'CMA': 'conservative investment tilt', 'MOM': 'momentum tilt', 'QMJ': 'quality / low-risk tilt'}
+    heavy = sorted([r for r in rows if r['abs_t'] > 2.0], key=lambda r: (-r['abs_beta'], -r['abs_t']))[:3]
+    notes = [f"{r['factor']}: beta={r['beta']:+.3f}, t={r['t']:.2f} -> {style.get(r['factor'], 'style exposure')}" for r in heavy] or ['No factor crossed \\|t\\| > 2.0 in this run.']
+    if ridge_note: notes.append(ridge_note)
+    return {'rows': rows, 'alpha': alpha, 'r2': r2, 'adj_r2': adj_r2, 'notes': notes, 'diagnostics': {'obs': n, 'min_obs_gate': n >= 126, 'dw': None, 'jb_p': None, 'condition_number': None, 'max_vif': None}, 'vif': [], 'source': 'proxy'}
+
+
+def _download_bytes(url):
+    with urllib.request.urlopen(url, timeout=45) as r: return r.read()
+
+
+def _parse_ken_french_zip(content):
+    import io, zipfile, pandas as pd
+    z = zipfile.ZipFile(io.BytesIO(content)); name = z.namelist()[0]; lines = z.read(name).decode('latin-1').splitlines()
+    header, rows = None, []
+    for line in lines:
+        s = line.strip()
+        if not s: continue
+        if s.startswith(','):
+            header = [c.strip() for c in line.split(',')[1:]]; continue
+        parts = [p.strip() for p in line.split(',')]
+        if header and len(parts) >= len(header) + 1 and parts[0].isdigit() and len(parts[0]) == 8:
+            try: vals = [float(v) for v in parts[1:len(header) + 1]]
+            except ValueError: continue
+            rows.append([parts[0]] + vals)
+    if not rows: raise RuntimeError('No daily rows parsed from Ken French file.')
+    df = pd.DataFrame(rows, columns=['DATE'] + header); df['DATE'] = pd.to_datetime(df['DATE'], format='%Y%m%d'); return df.set_index('DATE').sort_index()
+
+
+def _parse_qmj_xlsx(content):
+    import io, pandas as pd
+    raw = pd.read_excel(io.BytesIO(content), sheet_name='QMJ Factors', header=18)
+    if 'DATE' not in raw.columns or 'USA' not in raw.columns: raise RuntimeError('AQR QMJ columns DATE/USA not found.')
+    df = raw[['DATE', 'USA']].rename(columns={'USA': 'QMJ'}); df['DATE'] = pd.to_datetime(df['DATE'], errors='coerce')
+    df['QMJ'] = pd.to_numeric(df['QMJ'], errors='coerce'); return df.dropna().set_index('DATE').sort_index()
+
+
+def _portfolio_returns_live(weights, years=3):
+    import pandas as pd, yfinance as yf
+    tickers = sorted(weights)
+    if not tickers: raise RuntimeError('No holdings for live regression.')
+    end = dt.date.today() + dt.timedelta(days=1); start = end - dt.timedelta(days=365 * years + 30)
+    px = yf.download(tickers, start=start.isoformat(), end=end.isoformat(), auto_adjust=True, progress=False, threads=True)
+    if px is None or len(px) == 0: raise RuntimeError('No live prices returned from yfinance.')
+    close = px['Close'] if isinstance(px.columns, pd.MultiIndex) and 'Close' in px.columns.get_level_values(0) else px
+    close = close.to_frame(name=tickers[0]) if not hasattr(close, 'columns') else close
+    close = close.ffill().dropna(how='all')
+    w = pd.Series(weights, dtype=float); w = w[w.index.isin(close.columns)]
+    if w.empty: raise RuntimeError('No overlapping holdings in price data.')
+    w = w / w.sum(); rets = close[w.index].pct_change().dropna(how='all')
+    return (rets.mul(w, axis=1)).sum(axis=1).dropna()
+
+
+def factor_regression_live(weights, rf_assumption):
+    import pandas as pd, statsmodels.api as sm
+    from statsmodels.stats.outliers_influence import variance_inflation_factor
+    from statsmodels.stats.stattools import durbin_watson, jarque_bera
+    ff5 = _parse_ken_french_zip(_download_bytes('https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Research_Data_5_Factors_2x3_daily_CSV.zip'))
+    mom = _parse_ken_french_zip(_download_bytes('https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Momentum_Factor_daily_CSV.zip'))
+    qmj = _parse_qmj_xlsx(_download_bytes('https://www.aqr.com/-/media/AQR/Documents/Insights/Data-Sets/Quality-Minus-Junk-Factors-Daily.xlsx'))
+    if 'Mom' in mom.columns: mom = mom.rename(columns={'Mom': 'MOM'})
+    if 'MOM' not in mom.columns: raise RuntimeError('MOM factor column not found in Ken French momentum file.')
+    fac = ff5.join(mom[['MOM']], how='inner').join(qmj[['QMJ']], how='inner').dropna()
+    for c in ['Mkt-RF', 'SMB', 'HML', 'RMW', 'CMA', 'RF', 'MOM', 'QMJ']:
+        fac[c] = pd.to_numeric(fac[c], errors='coerce') / 100.0
+    port = _portfolio_returns_live(weights).rename('PORT')
+    df = fac.join(port, how='inner').dropna()
+    if len(df) < 60: raise RuntimeError(f'Insufficient aligned observations for live regression: {len(df)}.')
+    y = df['PORT'] - df['RF']; x = sm.add_constant(df[['Mkt-RF', 'SMB', 'HML', 'RMW', 'CMA', 'MOM', 'QMJ']], has_constant='add')
+    model = sm.OLS(y, x).fit(); rows = []
+    t0, p0 = float(model.tvalues['const']), float(model.pvalues['const'])
+    alpha = {'factor': 'Alpha', 'beta': float(model.params['const']), 't': t0, 'sig': _sig_label(p0), 'abs_beta': abs(float(model.params['const'])), 'abs_t': abs(t0)}
+    for f in ['Mkt-RF', 'SMB', 'HML', 'RMW', 'CMA', 'MOM', 'QMJ']:
+        t, p = float(model.tvalues[f]), float(model.pvalues[f])
+        rows.append({'factor': f, 'beta': float(model.params[f]), 't': t, 'sig': _sig_label(p), 'abs_beta': abs(float(model.params[f])), 'abs_t': abs(t)})
+    vif_rows = []
+    x0 = x.drop(columns=['const'])
+    for i, col in enumerate(x0.columns):
+        vif_rows.append({'factor': col, 'vif': float(variance_inflation_factor(x0.values, i))})
+    dw = float(durbin_watson(model.resid)); jb_stat, jb_p, _, _ = jarque_bera(model.resid)
+    style = {'Mkt-RF': 'market beta sensitivity', 'SMB': 'size tilt (small vs large)', 'HML': 'value tilt', 'RMW': 'profitability tilt', 'CMA': 'conservative investment tilt', 'MOM': 'momentum tilt', 'QMJ': 'quality / low-risk tilt'}
+    heavy = sorted([r for r in rows if r['abs_t'] > 2.0], key=lambda r: (-r['abs_beta'], -r['abs_t']))[:3]
+    notes = [f"{r['factor']}: beta={r['beta']:+.3f}, t={r['t']:.2f} -> {style.get(r['factor'], 'style exposure')}" for r in heavy] or ['No factor crossed \\|t\\| > 2.0 in this run.']
+    diag = {'obs': int(len(df)), 'min_obs_gate': bool(len(df) >= 126), 'dw': dw, 'jb_p': float(jb_p), 'condition_number': float(model.condition_number), 'max_vif': max(v['vif'] for v in vif_rows) if vif_rows else None}
+    return {'rows': rows, 'alpha': alpha, 'r2': float(model.rsquared), 'adj_r2': float(model.rsquared_adj), 'notes': notes, 'diagnostics': diag, 'vif': vif_rows, 'source': 'live'}
+
+
+def factor_regression(weights, rf_assumption, days=252):
+    try:
+        return factor_regression_live(weights, rf_assumption)
+    except Exception as e:
+        raise RuntimeError(
+            f"Live factor regression failed ({type(e).__name__}): {e}. "
+            "Proxy/dummy fallback is disabled to preserve factor model integrity."
+        ) from e
+
+
+def _beta_bar(v, scale=0.05, width=24):
+    n = max(1, min(width, int(abs(v) / scale))) if abs(v) > 0 else 0
+    return (('+' if v >= 0 else '-') + ('#' * n)) if n else '0'
+
+
+def _md_cell(v):
+    s = '' if v is None else str(v)
+    s = s.replace('\r\n', '\n').replace('\r', '\n').replace('\n', '<br>')
+    return s.replace('|', '\\|')
+
+
+def _md_table(headers, rows, aligns=None):
+    hs = [str(h) for h in headers]
+    al = list(aligns or ['l'] * len(hs))
+    if len(al) < len(hs): al += ['l'] * (len(hs) - len(al))
+    marks = {'l': '---', 'r': '---:', 'c': ':---:'}
+    out = [
+        '| ' + ' | '.join(_md_cell(h) for h in hs) + ' |',
+        '| ' + ' | '.join(marks.get(a, '---') for a in al[:len(hs)]) + ' |',
+    ]
+    for row in rows:
+        vals = list(row)
+        if len(vals) < len(hs): vals += [''] * (len(hs) - len(vals))
+        out.append('| ' + ' | '.join(_md_cell(v) for v in vals[:len(hs)]) + ' |')
+    if not rows:
+        out.append('| ' + ' | '.join('n/a' if i == 0 else '' for i in range(len(hs))) + ' |')
+    return out
+
+
+def _interpret_sharpe(sharpe):
+    if sharpe < 0:
+        return (
+            "The portfolio's Sharpe ratio is negative, which means expected returns are below the risk-free "
+            "rate after adjusting for volatility. In plain terms, a cash-like benchmark would have looked "
+            "better than taking this risk."
+        )
+    if sharpe < 0.5:
+        return (
+            "The Sharpe ratio is below 0.5, indicating weak risk-adjusted performance. The portfolio may still "
+            "be useful for exploration, but this level is typically not compelling for deployment."
+        )
+    if sharpe < 1.0:
+        return (
+            "The Sharpe ratio is between 0.5 and 1.0, which is a solid result for many diversified strategies. "
+            "The pipeline is likely extracting some signal, but robustness checks remain important."
+        )
+    return (
+        "The Sharpe ratio is above 1.0, which is strong in backtesting terms. Treat this as encouraging but "
+        "verify with out-of-sample checks and realistic execution assumptions."
+    )
+
+
+def _interpret_factor(factor_name, beta, t_stat):
+    names = {
+        'Alpha': 'Alpha (Intercept)',
+        'Mkt-RF': 'Market Beta',
+        'SMB': 'Size',
+        'HML': 'Value',
+        'RMW': 'Profitability',
+        'CMA': 'Investment',
+        'MOM': 'Momentum',
+        'QMJ': 'Quality',
+    }
+    sig = abs(t_stat) > 2.0
+    strength = "statistically significant" if sig else "not statistically significant"
+    direction = "positive" if beta > 0 else ("negative" if beta < 0 else "near-zero")
+    return (
+        f"**{names.get(factor_name, factor_name)} ({factor_name})** has a {direction} loading "
+        f"(beta={beta:+.4f}, t={t_stat:.2f}), which is {strength}."
+    )
+
+
+def _interpret_diagnostics(diag):
+    out = []
+    out.append(
+        f"Observations: {diag.get('obs', 'n/a')} "
+        f"({'PASS' if diag.get('min_obs_gate') else 'FAIL'} for >=126 observation gate)."
+    )
+    out.append(f"Durbin-Watson: {diag.get('dw') if diag.get('dw') is not None else 'n/a'}.")
+    out.append(f"Jarque-Bera p-value: {diag.get('jb_p') if diag.get('jb_p') is not None else 'n/a'}.")
+    out.append(f"Condition Number: {diag.get('condition_number') if diag.get('condition_number') is not None else 'n/a'}.")
+    out.append(f"Max VIF: {diag.get('max_vif') if diag.get('max_vif') is not None else 'n/a'}.")
+    return out
+
+
+def _interpret_r_squared(r2, adj_r2, source):
+    if source == 'proxy':
+        return (
+            f"R-squared={r2:.3f}, Adjusted R-squared={adj_r2:.3f}. Because source is proxy, treat this as "
+            "a structural check rather than live explanatory power."
+        )
+    return (
+        f"R-squared={r2:.3f}, Adjusted R-squared={adj_r2:.3f}. This is the fraction of daily return variance "
+        "explained by FF5 + MOM + QMJ."
+    )
+
+
+def _build_portfolio_narrative(holdings, sectors, s5):
+    n_holdings = len(holdings)
+    n_sectors = len(sectors)
+    top_5_weight = sum(w for _, w in holdings[:5]) if holdings else 0.0
+    largest_sector = max(sectors.items(), key=lambda kv: kv[1]) if sectors else ("n/a", 0.0)
+    return (
+        f"The portfolio holds {n_holdings} assets across {n_sectors} buckets. "
+        f"Top-5 holdings account for {top_5_weight:.1%}. Largest bucket is {largest_sector[0]} "
+        f"at {largest_sector[1]:.1%}. "
+        f"Expected annual return={s5.get('ann_return', 0):.4f}, volatility={s5.get('ann_vol', 0):.4f}, "
+        f"Sharpe={s5.get('sharpe', 0):.4f} with rf={s5.get('rf_assumption', 0.02):.2%}."
+    )
+
+
+def _build_pipeline_narrative(s1, s2, s3, s4, logs):
+    using_fallback = any('fallback_used=1' in x for x in logs.get('S2', []))
+    s2_note = "Fallback data path was used for signal ingestion." if using_fallback else "Live signal ingestion completed."
+    return (
+        f"Stage S1 validated runtime (env_loaded={s1.get('env_loaded')}, deps_ok={s1.get('deps_ok')}).\n\n"
+        f"Stage S2 produced {s2.get('seed_count', 0)} net-buy seeds from {s2.get('recent_rows', 0)} recent rows. {s2_note}\n\n"
+        f"Stage S3 expanded to {s3.get('expanded_count', 0)} equities across {s3.get('sector_count', 0)} sectors.\n\n"
+        f"Stage S4 selected {s4.get('hedge_count', 0)} hedges with covariance baseline {s4.get('internal_cov_baseline')}."
+    )
+
+
 def write_run_report(results, logs):
-    s1, s2, s3, s4, s5 = results["S1"], results["S2"], results["S3"], results["S4"], results["S5"]
-    holdings = sorted(s5.get("weights", {}).items(), key=lambda kv: (-kv[1], kv[0]))
+    s1, s2, s3, s4, s5 = results['S1'], results['S2'], results['S3'], results['S4'], results['S5']
+    reg = factor_regression(s5.get('weights', {}), float(s5.get('rf_assumption', 0.02)))
+    holdings = sorted(s5.get('weights', {}).items(), key=lambda kv: (-kv[1], kv[0]))
     sectors = {}
     for t, w in holdings:
-        k = COMPANY_SECTOR[t] if t in COMPANY_SECTOR else f"{t} ETF"; sectors[k] = sectors.get(k, 0.0) + w
+        k = COMPANY_SECTOR[t] if t in COMPANY_SECTOR else f'{t} ETF'
+        sectors[k] = sectors.get(k, 0.0) + w
     equities = [t for t, _ in holdings if t in COMPANY_SECTOR]
     equity_sectors = sorted({COMPANY_SECTOR[t] for t in equities if COMPANY_SECTOR.get(t)})
-    data_mode = "Fallback (simulated continuity mode)" if any("fallback_used=1" in x for x in logs.get("S2", [])) else "Live API"
-    lines = [
-        "# Portfolio Construction & Factor Exposure Report", "",
-        f"**Generated (UTC):** {dt.datetime.now(dt.timezone.utc).isoformat()}", "",
-        "> This report summarizes pipeline execution quality, portfolio construction logic, diversification outcomes, and the next-step enhancements for econometric factor attribution.", "",
-        "## Executive Summary", "", "| Metric | Value |", "|---|---|",
-        f"| Data Mode | {data_mode} |",
-        f"| Runtime Gate (S1) | {'PASS' if (s1.get('env_keys_ok') and s1.get('deps_ok')) else 'FAIL'} |",
-        f"| Diversified Equity Count | {len(equities)} (target >= {s3.get('min_stocks_target', 20)}) |",
-        f"| Equity Sector Coverage | {len(equity_sectors)} (target >= {s3.get('min_sectors_target', 10)}) |",
-        f"| Total Portfolio Holdings | {len(holdings)} |",
-        f"| Expected Annual Return | {s5.get('ann_return', 0):.4f} |",
-        f"| Annual Volatility | {s5.get('ann_vol', 0):.4f} |",
-        f"| Sharpe Ratio | {s5.get('sharpe', 0):.4f} |", "",
-        "## Pipeline Stage Results", "", "| Stage | Outcome Snapshot |", "|---|---|",
-        f"| S1 Runtime & Guardrails | env_loaded={s1.get('env_loaded')}, deps_ok={s1.get('deps_ok')}, loc_check=disabled |",
-        f"| S2 Signal Ingestion | raw_rows={s2.get('raw_rows')}, recent_rows={s2.get('recent_rows')}, seed_count={s2.get('seed_count')} |",
-        f"| S3 Semantic Expansion | top_k={s3.get('top_k')}, expanded_count={s3.get('expanded_count')}, sector_count={s3.get('sector_count')} |",
-        f"| S4 Hedge Selection | semantic_candidates={len(s4.get('semantic_candidates', []))}, validated_hedges={len(s4.get('hedges', []))} |",
-        f"| S5 Optimization | holdings={len(holdings)}, rf={s5.get('rf_assumption')}, sharpe={s5.get('sharpe', 0):.4f} |", "",
-        "## Portfolio Composition", "", "### Final Holdings & Weights", "", "| # | Ticker | Bucket / Sector | Weight |", "|---|---|---|---|",
-    ]
-    lines += [f"| {i} | {t} | {COMPANY_SECTOR[t] if t in COMPANY_SECTOR else t + ' ETF'} | {w:.2%} |" for i, (t, w) in enumerate(holdings, 1)]
-    lines += ["", "### Sector / Bucket Allocation", "", "| Sector / Exposure Bucket | Portfolio Weight |", "|---|---|"]
-    lines += [f"| {k} | {w:.2%} |" for k, w in sorted(sectors.items(), key=lambda kv: (-kv[1], kv[0]))]
+    data_mode = 'Fallback (simulated continuity mode)' if any('fallback_used=1' in x for x in logs.get('S2', [])) else 'Live API'
+
+    lines = []
     lines += [
-        "", "## Factor Regression Analysis Context", "",
-        "> Current pipeline output is regression-ready but still uses proxy factor views. The next implementation step is a full FF5 + MOM + QMJ OLS regression on portfolio excess returns.",
-        "", "| Improvement Area | Current State | Next Implementation Step | Business Impact |", "|---|---|---|---|",
-        "| FF5 + MOM + QMJ dataset integration | Not yet wired in runtime path | Ingest Ken French daily factors + AQR QMJ, align trading dates, and persist clean factor matrix | Enables institution-grade style/risk attribution |",
-        "| Statistical inference | `statsmodels` now available in semantic-search setup | Fit OLS: `Rp-Rf ~ MktRF+SMB+HML+RMW+CMA+MOM+QMJ`, publish betas, t-stats, p-levels, R², Adj. R² | Supports auditability and PM decision confidence |",
-        "| Report beautification | Structured markdown sections and tables are live | Add charts (factor beta bars, residual diagnostics) and highlight significant loadings (`|t| > 2`) | Faster business readouts with clearer risk narratives |",
-        "| Governance | Manual report inspection | Add regression quality gate (min obs, no multicollinearity flags, stable coefficients) to CI | Prevents silent degradation in analytics quality |",
-        "", "## Quality Gate Logs", "",
-        f"- S2 logs: {', '.join(logs.get('S2', [])[:4]) if logs.get('S2') else 'none'}",
-        f"- S3 logs: {', '.join(logs.get('S3', [])[:4]) if logs.get('S3') else 'none'}",
-        f"- S4 logs: {', '.join(logs.get('S4', [])[:4]) if logs.get('S4') else 'none'}",
-        f"- Weight Sum Check: {sum(s5.get('weights', {}).values()):.6f}",
-        "",
+        '# Congressional Trading Signal - Portfolio Construction & Factor Exposure Report',
+        '',
+        f"**Generated (UTC):** {dt.datetime.now(dt.timezone.utc).isoformat()}",
+        '',
+        '---',
+        '',
+        '## 1. What This Report Covers',
+        '',
+        'This report summarizes runtime validation, signal ingestion, semantic expansion, hedge selection, '
+        'softmax-based portfolio weighting, and factor attribution (FF5 + MOM + QMJ).',
+        '',
     ]
-    Path("run_report.md").write_text("\n".join(lines), encoding="utf-8")
+
+    summary_rows = [
+        ['Data Mode', data_mode],
+        ['Runtime Gate (S1)', 'PASS' if (s1.get('env_keys_ok') and s1.get('deps_ok')) else 'FAIL'],
+        ['Diversified Equity Count', f"{len(equities)} (target >= {s3.get('min_stocks_target', 20)})"],
+        ['Equity Sector Coverage', f"{len(equity_sectors)} (target >= {s3.get('min_sectors_target', 10)})"],
+        ['Total Portfolio Holdings', f"{len(holdings)}"],
+        ['Expected Annual Return', f"{s5.get('ann_return', 0):.4f} ({s5.get('ann_return', 0) * 100:.2f}%)"],
+        ['Annual Volatility', f"{s5.get('ann_vol', 0):.4f} ({s5.get('ann_vol', 0) * 100:.2f}%)"],
+        ['Sharpe Ratio', f"{s5.get('sharpe', 0):.4f}"],
+        ['Factor Model R-squared', f"{reg.get('r2', 0):.3f}"],
+        ['Factor Data Source', reg.get('source', 'unknown').upper()],
+    ]
+    lines += ['## 2. Executive Summary', '']
+    lines += _md_table(['Metric', 'Value'], summary_rows)
+    lines += ['', _interpret_sharpe(s5.get('sharpe', 0)), '', '---', '']
+
+    lines += ['## 3. Pipeline Stage Walkthrough', '', _build_pipeline_narrative(s1, s2, s3, s4, logs), '', '---', '']
+
+    lines += ['## 4. Portfolio Composition', '', '### 4a. Composition Overview', '', _build_portfolio_narrative(holdings, sectors, s5), '']
+    lines += ['### 4b. Full Holdings Table', '']
+    holdings_rows = [[i, t, COMPANY_SECTOR[t] if t in COMPANY_SECTOR else f'{t} ETF', f'{w:.2%}'] for i, (t, w) in enumerate(holdings, 1)]
+    lines += _md_table(['#', 'Ticker', 'Sector / Bucket', 'Weight'], holdings_rows, aligns=['r', 'l', 'l', 'r'])
+    lines += [
+        '',
+        "*Weights are produced with a softmax transform over risk-adjusted per-asset scores "
+        "((mu - rf)/vol). Temperature is controlled by `SOFTMAX_TEMP`.*",
+        '',
+        '### 4c. Sector / Bucket Allocation',
+        '',
+    ]
+    sector_rows = [[k, f'{w:.2%}'] for k, w in sorted(sectors.items(), key=lambda kv: (-kv[1], kv[0]))]
+    lines += _md_table(['Sector / Exposure Bucket', 'Portfolio Weight'], sector_rows, aligns=['l', 'r'])
+    lines += ['', '---', '']
+
+    lines += [
+        '## 5. Factor Regression Analysis',
+        '',
+        f"> Data source mode: **{reg.get('source', 'live').upper()}**. Live-only factor regression is enforced; failures raise.",
+        '',
+        '### 5a. Factor Coefficients',
+        '',
+    ]
+    factor_rows = []
+    if reg.get('alpha'):
+        a = reg['alpha']
+        factor_rows.append([('**Alpha**' if abs(a.get('t', 0.0)) > 2 else 'Alpha'), f"{a['beta']:+.4f}", f"{a['t']:.2f}", a['sig'], f"`{_beta_bar(a['beta'])}`"])
+    factor_rows += [
+        [('**' + r['factor'] + '**') if abs(r.get('t', 0.0)) > 2 else r['factor'], f"{r['beta']:+.4f}", f"{r['t']:.2f}", r['sig'], f"`{_beta_bar(r['beta'])}`"]
+        for r in reg.get('rows', [])
+    ]
+    lines += _md_table(['Factor', 'Beta', 't-stat', 'Significance', 'Loading Visual'], factor_rows, aligns=['l', 'r', 'r', 'l', 'l'])
+    lines += ['', _interpret_r_squared(reg.get('r2', 0.0), reg.get('adj_r2', 0.0), reg.get('source', 'proxy')), '']
+
+    lines += ['### 5b. Factor-by-Factor Interpretation', '']
+    if reg.get('alpha'):
+        a = reg['alpha']; lines += [_interpret_factor('Alpha', a.get('beta', 0.0), a.get('t', 0.0)), '']
+    for r in reg.get('rows', []):
+        lines += [_interpret_factor(r['factor'], r['beta'], r['t']), '']
+    lines += ['---', '']
+
+    lines += ['## 6. Regression Diagnostics', '']
+    d = reg.get('diagnostics', {})
+    diag_rows = [
+        ['Observations', d.get('obs')],
+        ['Minimum Observation Gate (>=126)', 'PASS' if d.get('min_obs_gate') else 'FAIL'],
+        ['Durbin-Watson', d.get('dw') if d.get('dw') is not None else 'n/a'],
+        ['Jarque-Bera p-value', d.get('jb_p') if d.get('jb_p') is not None else 'n/a'],
+        ['Condition Number', d.get('condition_number') if d.get('condition_number') is not None else 'n/a'],
+        ['Max VIF', d.get('max_vif') if d.get('max_vif') is not None else 'n/a'],
+    ]
+    lines += _md_table(['Diagnostic', 'Value'], diag_rows)
+    lines += ['']
+    for row in _interpret_diagnostics(d):
+        lines += [f"- {row}"]
+    lines += ['']
+    vif_rows = [[r['factor'], f"{r['vif']:.2f}"] for r in sorted(reg.get('vif', []), key=lambda x: -x['vif'])]
+    if vif_rows:
+        lines += ['### 6a. VIF by Factor', '']
+        lines += _md_table(['Factor', 'VIF'], vif_rows, aligns=['l', 'r'])
+        lines += ['']
+    lines += ['---', '']
+
+    lines += [
+        '## 7. Quality Gate & Diagnostic Logs',
+        '',
+        f"- S2 logs: {', '.join(logs.get('S2', [])[:6]) if logs.get('S2') else 'none'}",
+        f"- S3 logs: {', '.join(logs.get('S3', [])[:6]) if logs.get('S3') else 'none'}",
+        f"- S4 logs: {', '.join(logs.get('S4', [])[:6]) if logs.get('S4') else 'none'}",
+        f"- Weight Sum Check: {sum(s5.get('weights', {}).values()):.6f}",
+        '',
+        '---',
+        '',
+    ]
+
+    roadmap_rows = [
+        ['Live factor data health monitoring', 'Add checks on Ken French + AQR freshness and date alignment', 'Keeps factor attribution trustworthy'],
+        ['Enhanced diagnostics', 'Add HAC/Newey-West and rolling stability checks', 'Improves inference robustness'],
+        ['Embedding upgrade', 'Use LLM-grade embeddings for semantic expansion', 'Improves expansion quality'],
+        ['Transaction cost modeling', 'Add turnover and spread-aware performance', 'Improves live realism'],
+        ['Interactive report UX', 'Generate HTML/plot outputs in addition to markdown', 'Faster stakeholder review'],
+    ]
+    lines += ['## 8. Methodology Notes & Improvement Roadmap', '']
+    lines += _md_table(['Improvement Area', 'Next Step', 'Business Impact'], roadmap_rows)
+    lines += ['']
+
+    report_text = '\n'.join(lines)
+    # Primary output: colocated with this script so callers get a stable path.
+    script_report_path = Path(__file__).resolve().parent / 'run_report.md'
+    script_report_path.write_text(report_text, encoding='utf-8')
+    # Compatibility mirror: keep writing to CWD when invoked from other entry points.
+    cwd_report_path = Path('run_report.md')
+    if cwd_report_path.resolve() != script_report_path.resolve():
+        cwd_report_path.write_text(report_text, encoding='utf-8')
 
 
 def run_pipeline():

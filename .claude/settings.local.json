@@ -3,7 +3,9 @@
     "allow": [
       "Bash(python:*)",
       "Bash(/c/Users/teja0/AppData/Local/Programs/Python/Python312/python.exe:*)",
-      "Bash(py:*)"
+      "Bash(py:*)",
+      "Bash(.venv/Scripts/python.exe:*)",
+      "Bash(../.venv/Scripts/python.exe:*)"
     ]
   }
 }
